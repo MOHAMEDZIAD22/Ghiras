@@ -11,7 +11,7 @@ Third-party materials included in this application remain under their own terms:
 - The Quran text and classical works (hadith collections, tafsir, Kirmani's
   "al-Burhan fi Tawjih Mutashabih al-Quran") are quoted from their published editions.
 - Quran_Mutashabihat_Data: CC0.
-- Fonts (KFGQPC Uthmanic Hafs, IBM Plex Sans Arabic, Amiri): their respective
+- Fonts (KFGQPC Uthmanic Hafs, Tajawal, Amiri): their respective
   font licenses (SIL Open Font License where applicable).
 - Audio recitations and adhan files are streamed from their original providers.
 - Tajweed color data: cpfair/quran-tajweed (CC BY 4.0), mapped onto the KFGQPC Hafs text.
