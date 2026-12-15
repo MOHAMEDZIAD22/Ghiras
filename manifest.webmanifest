@@ -33,7 +33,7 @@
   }
  ],
  "description": "أذكار الصباح والمساء، والمصحف مع التفسير، ومتابعة الحفظ، والأدعية الصحيحة.",
- "orientation": "portrait",
+ "orientation": "any",
  "categories": [
   "education",
   "lifestyle",
