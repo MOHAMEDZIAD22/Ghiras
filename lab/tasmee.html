@@ -36,166 +36,103 @@ select{padding:9px 10px;border-radius:12px;border:1px solid #d8d2c0;background:#
 .prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 .note{font-size:13px;color:var(--mut);line-height:1.7}
 .leg span{margin-inline-end:12px}
+
+.w.har{color:#b07d12;background:rgba(176,125,18,.1)}
+.w.cur{text-decoration:underline;text-decoration-color:var(--acc);text-underline-offset:12px}
+.hide .w:not(.ok):not(.bad):not(.har){filter:blur(7px)}
+.num{color:var(--mut);font-size:20px;padding:0 4px}
+.lvl{height:6px;background:#ece7d8;border-radius:6px;overflow:hidden;margin-top:10px}.lvl i{display:block;height:100%;width:0;background:var(--ok)}
+.er{padding:10px 0;border-top:1px solid #ece7d8}.er b{font-family:H;font-weight:400;font-size:24px}.er small{display:block;color:var(--mut);font-size:14px}
+.er span{font-family:H;font-size:20px}
+select,.btn{min-height:44px}
 </style>
 </head>
 <body>
 <div class="app">
   <h1>تجربة التسميع الجديد 🎙️</h1>
-  <p class="sub">نسخة تجريبية منفصلة عن التطبيق. تستعمل نموذج ذكاء اصطناعي مدرَّبًا على تلاوة القرآن، ويعمل على جهازك: صوتك لا يُرفع إلى أي خادم.</p>
-
+  <p class="sub">اقرأ من حفظك، وكل كلمة تظهر وتتلوّن وأنت تقرأ. يعمل على جهازك، وصوتك لا يُرفع إلى أي خادم.</p>
   <div class="card">
     <div class="row">
       <label>السورة <select id="sur"></select></label>
       <label>من آية <select id="from"></select></label>
       <label>إلى <select id="to"></select></label>
     </div>
-    <div class="row" style="margin-top:10px">
-      <label>النموذج <select id="model">
-        <option value="omartariq612/whisper-tiny-ar-quran-onnx">صغير وسريع (tiny)</option>
-        <option value="aaqibhabib/whisper-base-ar-quran-onnx">أدق وأبطأ (base)</option>
-      </select></label>
-      <label><input type="checkbox" id="hide" checked> أخفِ الآيات (تسميع من الحفظ)</label>
-    </div>
+    <label class="row" style="margin-top:10px;min-height:44px"><input type="checkbox" id="hide" checked> أخفِ الآيات (تسميع من الحفظ)</label>
   </div>
-
+  <div class="card">
+    <div class="row"><button class="btn" id="go">ابدأ التسميع</button><button class="btn sec" id="again" hidden>أعد من البداية</button></div>
+    <div id="status" class="stat" role="status" style="margin-top:10px">أول مرة يُنزَّل النموذج (حوالي ٢٥ ميغا).</div>
+    <div class="lvl" id="lvl" hidden><i></i></div>
+  </div>
   <div class="card">
     <div id="ayat" class="quran hide"></div>
-    <div class="note leg"><span style="color:var(--ok)">● صحيحة</span><span style="color:var(--bad)">● خطأ</span><span style="color:var(--miss)">● ناقصة</span></div>
+    <div class="note leg"><span style="color:var(--ok)">● صحيحة</span><span style="color:#b07d12">● انتبه للحركة أو المد</span><span style="color:var(--bad)">● خطأ أو ناقصة</span></div>
   </div>
-
-  <div class="card">
-    <div class="row">
-      <button class="btn" id="go">ابدأ التسميع</button>
-      <button class="btn sec" id="again" hidden>أعد</button>
-    </div>
-    <div id="status" class="stat" style="margin-top:10px">أول مرة يحتاج تنزيل النموذج (حوالي ٤٠–٨٠ ميغا)، ثم يعمل دون إنترنت.</div>
-    <div class="prog" id="pbar" hidden><i></i></div>
-  </div>
-
-  <div class="card" id="res" hidden>
-    <div class="stat" id="score"></div>
-    <p class="note" style="margin:8px 0 2px">ما سمعه النموذج:</p>
-    <div class="heard" id="heard"></div>
-  </div>
-
-  <p class="note">النماذج المستعملة نسخ ONNX من نماذج Tarteel المفتوحة (whisper-tiny/base-ar-quran، ترخيص Apache-2.0). هذه تجربة لقياس الدقة والسرعة قبل إدخالها في غِراس.</p>
+  <div class="card" id="res" hidden><div class="stat" id="score"></div><div id="errs"></div></div>
+  <p class="note">هذه أداة تساعدك على المراجعة وقد تخطئ، ولا تغني عن القراءة على شيخ متقن.</p>
+  <p class="note" dir="ltr" style="text-align:left">Tasmee model by Golden Quran (<a href="https://github.com/Golden-Quran/tasmee-engine">github.com/Golden-Quran/tasmee-engine</a>), <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. <a href="tasmee/dist/NOTICE">Training data credits</a>. Quran text: Tanzil Project (CC BY 3.0).</p>
 </div>
-
 <script type="module">
+import { LiveChecker } from "./tasmee/src/live.js";
 const $=id=>document.getElementById(id);
 const AR=n=>String(n).replace(/\d/g,d=>"٠١٢٣٤٥٦٧٨٩"[d]);
-let D=null;            // mushaf data: words, ayah starts, surahs
-let asr=null, asrName="";
-
-/* ---------- text normalisation: compare letters only ---------- */
-const norm=t=>String(t)
-  .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g,"")  // tashkeel, Uthmani marks, tatweel
-  .replace(/[ٱأإآا]/g,"")         // alef forms (Uthmani and imla'i differ a lot here)
-  .replace(/[ءؤئ]/g,"")            // hamza seats
-  .replace(/ى/g,"ي").replace(/ة/g,"ه")
-  .replace(/[^\u0621-\u064A]/g,"");
-const lev=(a,b)=>{const m=a.length,n=b.length;if(!m)return n;if(!n)return m;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]};
-const same=(a,b)=>{if(a===b)return true;const L=Math.max(a.length,b.length);return L>=4&&lev(a,b)<=1};
-
-/* word alignment (edit distance on words): every expected word -> ok | bad | miss */
-function align(exp,got){
-  const E=exp.map(norm),G=got.map(norm).filter(Boolean),m=E.length,n=G.length;
-  const dp=Array.from({length:m+1},()=>new Array(n+1).fill(0));
-  for(let i=0;i<=m;i++)dp[i][0]=i;for(let j=0;j<=n;j++)dp[0][j]=j;
-  for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(same(E[i-1],G[j-1])?0:1));
-  const st=new Array(m).fill("miss");let i=m,j=n;
-  while(i>0&&j>0){if(dp[i][j]===dp[i-1][j-1]+(same(E[i-1],G[j-1])?0:1)){st[i-1]=same(E[i-1],G[j-1])?"ok":"bad";i--;j--}else if(dp[i][j]===dp[i-1][j]+1){st[i-1]="miss";i--}else j--}
-  return st;
+let D=null,ck=null,busy=0,run=0,gen=0;
+// The engine joins or splits one word in five ayat: engine word -> [first, last] word on our page.
+const FIX={"2:181":["m",2],"8:6":["m",3],"13:37":["m",7],"15:7":["s",0],"37:130":["m",2]};
+const span=(k,i)=>{const f=FIX[k];if(!f)return[i,i];if(f[0]==="m")return i<f[1]?[i,i]:i===f[1]?[i,i+1]:[i+1,i+1];return i<=f[1]?[i,i]:[i-1,i-1]};
+const sura=()=>+$("sur").value, from=()=>+$("from").value, to=()=>+$("to").value;
+const base=s=>{let n=0;for(let i=0;i<s-1;i++)n+=D.s[i][2];return n};
+const say=t=>$("status").textContent=t;
+function draw(){
+  const s=sura(),b=base(s);let h="";
+  for(let y=from();y<=to();y++){const g=b+y-1,e=D.a[g+1]??D.w.length;
+    for(let i=D.a[g];i<e;i++)h+=`<span class="w" id="w${y}_${i-D.a[g]}">${D.w[i]}</span> `;
+    h+=`<span class="num">﴿${AR(y)}﴾</span> `}
+  $("ayat").innerHTML=h;$("res").hidden=true;
 }
-
-/* ---------- mushaf data from the app ---------- */
-async function loadData(){
-  const r=await fetch("../data/mushaf2.json");const d=await r.json();
-  D={w:d.w,a:d.a,s:d.s};
-  D.first=[];let k=0;for(const s of D.s){D.first.push(k);k+=s[2]}
-  $("sur").innerHTML=D.s.map((s,i)=>`<option value="${i}">${AR(i+1)}. ${s[0]}</option>`).join("");
-  $("sur").value="0";fillAyat();
+const RANK={wrong:3,harakat:2,current:1,correct:0,pending:0},CL={correct:"ok",harakat:"har",wrong:"bad",current:"cur"};
+function paint(ayahs){
+  for(const y of ayahs){const st={};
+    for(const w of y.words){const[a,z]=span(sura()+":"+y.number,w.index);for(let i=a;i<=z;i++)if(!(i in st)||RANK[w.status]>RANK[st[i]])st[i]=w.status}
+    for(const i in st){const e=$("w"+y.number+"_"+i);if(e)e.className="w "+(CL[st[i]]||"")}}
+  const c=document.querySelector(".w.cur");if(c){const r=c.getBoundingClientRect();if(r.top<80||r.bottom>innerHeight-80)c.scrollIntoView({block:"center",behavior:"smooth"})}
 }
-function fillAyat(){
-  const s=+$("sur").value,n=D.s[s][2],o=Array.from({length:n},(_,i)=>`<option value="${i+1}">${AR(i+1)}</option>`).join("");
-  $("from").innerHTML=o;$("to").innerHTML=o;$("from").value="1";$("to").value=String(Math.min(n,s===0?7:3));show();
+const WHY={vowel:"انتبه للحركة",madd:"انتبه للمد",ghunnah:"انتبه للغنّة",qalqalah:"انتبه للقلقلة"};
+function result(ayahs){
+  let ok=0,n=0;const er=[];
+  for(const y of ayahs)for(const w of y.words){if(w.status==="pending"||w.status==="current")continue;n++;if(w.status==="correct"){ok++;continue}
+    const[a,z]=span(sura()+":"+y.number,w.index);let t="";for(let i=a;i<=z;i++)t+=($("w"+y.number+"_"+i)?.textContent||"")+" ";
+    er.push([y.number,t.trim(),w.status==="wrong"?(w.heard?"خطأ":"لم تُسمع"):WHY[w.reason]||"انتبه",w.heard])}
+  if(!n)return;
+  $("score").textContent=er.length?`${AR(ok)} كلمة صحيحة من ${AR(n)}، و${AR(er.length)} للمراجعة:`:`ما شاء الله، ${AR(n)} من ${AR(n)} صحيحة.`;
+  $("errs").textContent="";
+  for(const[y,t,why,h]of er){const d=document.createElement("div");d.className="er";const b=document.createElement("b");b.textContent=t;const s=document.createElement("small");s.textContent=`آية ${AR(y)} · ${why}`+(h?" · سُمعت: ":"");if(h){const q=document.createElement("span");q.textContent=h;s.append(q)}d.append(b,s);$("errs").append(d)}
+  $("res").hidden=false;
 }
-function words(){
-  const s=+$("sur").value,f=+$("from").value,t=Math.max(f,+$("to").value),out=[];
-  for(let a=f;a<=t;a++){const g=D.first[s]+a-1,w0=D.a[g],w1=g+1<D.a.length?D.a[g+1]:D.w.length;for(let k=w0;k<w1;k++)out.push({t:D.w[k],a});}
-  return out;
-}
-let cur=[];
-function show(st){
-  cur=words();let h="",last=0;
-  cur.forEach((x,i)=>{if(last&&x.a!==last)h+=` <span style="color:#8a6d2b;font-size:20px">﴿${AR(last)}﴾</span> `;last=x.a;h+=`<span class="w ${st?st[i]:""}">${x.t}</span> `});
-  h+=` <span style="color:#8a6d2b;font-size:20px">﴿${AR(last)}﴾</span>`;
-  $("ayat").innerHTML=h;$("ayat").classList.toggle("hide",$("hide").checked&&!st);
-}
-["sur"].forEach(id=>$(id).onchange=fillAyat);
-["from","to","hide"].forEach(id=>$(id).onchange=()=>show());
-
-/* ---------- the model ---------- */
-async function getASR(){
-  const name=$("model").value;
-  if(asr&&asrName===name)return asr;
-  const {pipeline,env}=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3");
-  env.allowLocalModels=false;
-  const pb=$("pbar"),bar=pb.querySelector("i");pb.hidden=false;
-  const files={};
-  const progress_callback=p=>{if(p.status==="progress"&&p.total){files[p.file]=[p.loaded,p.total];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}bar.style.width=Math.round(100*a/b)+"%";$("status").textContent=`جارٍ تنزيل النموذج… ${AR(Math.round(a/1048576))} من ${AR(Math.round(b/1048576))} ميغا`}};
-  const device=("gpu" in navigator)?"webgpu":"wasm";
-  let err=null;
-  for(const dtype of ["q8","fp32"]){
-    try{asr=await pipeline("automatic-speech-recognition",name,{device,dtype,progress_callback});asrName=name;break}
-    catch(e){err=e;asr=null}
-  }
-  pb.hidden=true;
-  if(!asr)throw err||new Error("model");
-  return asr;
-}
-
-/* ---------- recording ---------- */
-let rec=null,chunks=[],stream=null,t0=0;
-async function start(){
-  try{
-    $("status").textContent="جارٍ تجهيز النموذج…";$("go").disabled=true;
-    await getASR();
-    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
-    chunks=[];rec=new MediaRecorder(stream);rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
-    rec.onstop=finish;rec.start();t0=Date.now();
-    $("go").textContent="⏹ أنهيت القراءة";$("go").classList.add("rec");$("go").disabled=false;
-    $("status").textContent="🎙️ اقرأ الآن… واضغط «أنهيت القراءة» عند الانتهاء (حتى ٣٠ ثانية في المرة).";
-    setTimeout(()=>{if(rec&&rec.state==="recording")rec.stop()},30000);
-  }catch(e){$("go").disabled=false;$("status").textContent="تعذّر البدء: "+(e&&e.message||e)+" — تأكد من السماح بالمايكروفون والاتصال بالإنترنت أول مرة."}
-}
-async function finish(){
-  stream&&stream.getTracks().forEach(t=>t.stop());
-  $("go").textContent="ابدأ التسميع";$("go").classList.remove("rec");$("go").disabled=true;
-  $("status").textContent="جارٍ التحليل…";
-  try{
-    const blob=new Blob(chunks,{type:rec.mimeType||"audio/webm"});
-    const ac=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000});
-    const buf=await ac.decodeAudioData(await blob.arrayBuffer());
-    let pcm=buf.getChannelData(0);
-    if(buf.sampleRate!==16000){const r=buf.sampleRate/16000,o=new Float32Array(Math.floor(pcm.length/r));for(let i=0;i<o.length;i++)o[i]=pcm[Math.floor(i*r)];pcm=o}
-    const ta=performance.now();
-    const out=await asr(pcm,{chunk_length_s:30,stride_length_s:5});
-    const sec=((performance.now()-ta)/1000).toFixed(1);
-    const text=(out&&out.text||"").trim();
-    const st=align(cur.map(x=>x.t),text.split(/\s+/));
-    show(st);
-    const ok=st.filter(x=>x==="ok").length,bad=st.filter(x=>x==="bad").length,miss=st.filter(x=>x==="miss").length;
-    $("res").hidden=false;$("again").hidden=false;
-    $("score").innerHTML=`✅ صحيحة: <b>${AR(ok)}</b> من ${AR(st.length)} &nbsp; ❌ خطأ: <b>${AR(bad)}</b> &nbsp; ⚠️ ناقصة: <b>${AR(miss)}</b><br><span class="note">مدة التحليل: ${AR(sec)} ث · ${asrName.includes("tiny")?"النموذج الصغير":"النموذج الأدق"}</span>`;
-    $("heard").textContent=text||"(لم يُسمع شيء)";
-    $("status").textContent="انتهى. جرّب مرة أخرى أو اختر آيات أخرى.";
-  }catch(e){$("status").textContent="حدث خطأ أثناء التحليل: "+(e&&e.message||e)}
-  $("go").disabled=false;
-}
-$("go").onclick=()=>{if(rec&&rec.state==="recording")rec.stop();else start()};
-$("again").onclick=()=>{$("res").hidden=true;show();start()};
-loadData().catch(()=>$("status").textContent="تعذّر تحميل نص المصحف.");
+function ui(){$("go").textContent=run?"توقّف":ck&&!ck.done?"أكمل":"ابدأ التسميع";$("go").classList.toggle("rec",!!run);$("again").hidden=!ck||!!run;$("lvl").hidden=!run;for(const i of["sur","from","to"])$(i).disabled=!!run||!!busy;$("go").disabled=!!busy}
+function reset(){gen++;ck?.release();ck=null;run=0;draw();ui()}
+const ERR={"mic-unavailable":"لم يُسمح بالميكروفون. اسمح به من إعدادات المتصفح ثم أعد المحاولة.","mic-silent":"الميكروفون لا يلتقط صوتًا. تأكد أنه غير مستعمل في تطبيق آخر.","engine-crashed":"توقّف المحرّك. أعد من البداية."};
+$("go").onclick=async()=>{
+  if(run){run=0;ck.stop();say("توقّفت. يمكنك أن تكمل من حيث وصلت.");ui();const g=gen;setTimeout(()=>{if(g===gen&&!run&&ck)result(ck.ayahs)},1500);return}
+  $("res").hidden=true;
+  if(!ck||ck.done){reset();busy=1;ui();say("يجهّز المحرّك… أول مرة قد تأخذ دقيقة حسب سرعة الإنترنت.");
+    try{ck=await LiveChecker.create({sura:sura(),first:from(),last:to(),
+      onListening(){say("أستمع… ابدأ القراءة")},onLevel(l){$("lvl").firstElementChild.style.width=Math.min(100,l*100)+"%"},
+      onProgress:paint,onComplete(a){run=0;ck.stop();paint(a);result(a);say("انتهى التسميع.");ui()},
+      onError(r){run=0;say(ERR[r]||"حدث خطأ. أعد المحاولة.");ui()}})}
+    catch(e){console.error(e);ck=null;busy=0;ui();return say("تعذّر تجهيز المحرّك. تأكد من الإنترنت وأعد المحاولة.")}
+    busy=0}
+  run=1;ui();await ck.start();if(!ck?.isRunning&&run){run=0;ui()}
+};
+$("again").onclick=()=>{reset();say("جاهز.")};
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&run)$("go").click()});
+$("hide").onchange=()=>$("ayat").classList.toggle("hide",$("hide").checked);
+const opts=(e,a,b,v)=>{e.innerHTML="";for(let i=a;i<=b;i++)e.add(new Option(AR(i),i));e.value=v};
+$("sur").onchange=()=>{const n=D.s[sura()-1][2];opts($("from"),1,n,1);opts($("to"),1,n,Math.min(n,10));reset()};
+$("from").onchange=()=>{const n=D.s[sura()-1][2],t=Math.min(n,Math.max(to(),from()));opts($("to"),from(),n,t);reset()};
+$("to").onchange=reset;
+try{D=await(await fetch("../data/mushaf2.json")).json();D.s.forEach((s,i)=>$("sur").add(new Option(AR(i+1)+". "+s[0],i+1)));$("sur").onchange()}
+catch(e){say("تعذّر تحميل نص المصحف. أعد فتح الصفحة.")}
 </script>
 </body>
 </html>
