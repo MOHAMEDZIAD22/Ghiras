@@ -65,7 +65,7 @@ export class LiveChecker {
   async _open() {
     const o = this._options;
     this._ownWorker = !o.worker;
-    this._worker = o.worker ?? new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    this._worker = o.worker ?? new Worker(new URL("./worker.js?v=2", import.meta.url), { type: "module" });
     this._listener = ({ data }) => this._message(data);
     this._worker.addEventListener("message", this._listener);
     const crashed = (e) => this._fail(new Error(e.message || "the tasmee worker could not start"));
@@ -108,6 +108,7 @@ export class LiveChecker {
   /** Audio from somewhere other than the microphone: 16 kHz mono Float32Array, any amount. */
   feed(samples) {
     if (this._released || this.done) return;
+    this._options.onAudio?.(samples);
     this._worker.postMessage({ type: "feed", id: this._id, samples });
   }
 
@@ -122,6 +123,16 @@ export class LiveChecker {
   /** Grade a transcript in the phoneme script in place of audio. */
   hear(phonemes, final = true) {
     if (!this._released) this._worker.postMessage({ type: "hear", id: this._id, phonemes, final });
+  }
+
+  /** Go on from another ayah of the passage. */
+  jump(ayah) {
+    if (!this._released) this._worker.postMessage({ type: "jump", id: this._id, ayah });
+  }
+
+  /** Another passage on the same microphone, starting from what was just heard. */
+  reopen(sura, first, last) {
+    if (!this._released) this._worker.postMessage({ type: "reopen", id: this._id, sura, first, last });
   }
 
   /** Close everything. Nothing is reported afterwards. */
@@ -151,6 +162,7 @@ export class LiveChecker {
       this.stop();
       return o.onError?.("engine-crashed", new Error(m.message));
     }
+    if (m.type === "where") return o.onWhere?.(m);
     if (m.type === "state") {
       if (m.changed) {
         this.ayahs = m.ayahs;
