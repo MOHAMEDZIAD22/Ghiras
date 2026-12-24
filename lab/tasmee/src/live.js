@@ -65,7 +65,7 @@ export class LiveChecker {
   async _open() {
     const o = this._options;
     this._ownWorker = !o.worker;
-    this._worker = o.worker ?? new Worker(new URL("./worker.js?v=2", import.meta.url), { type: "module" });
+    this._worker = o.worker ?? new Worker(new URL("./worker.js?v=3", import.meta.url), { type: "module" });
     this._listener = ({ data }) => this._message(data);
     this._worker.addEventListener("message", this._listener);
     const crashed = (e) => this._fail(new Error(e.message || "the tasmee worker could not start"));

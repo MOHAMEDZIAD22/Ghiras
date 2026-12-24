@@ -75,11 +75,11 @@ select,.btn{min-height:44px}
   <div class="where" id="where" role="alert" hidden><span id="wtxt"></span><div class="row"><button class="btn" id="wgo"></button><button class="btn sec" id="wshow">اكشف الكلمة</button></div></div>
   <div class="card" id="res" hidden><div class="stat" id="score"></div><div id="errs"></div><button class="btn sec" id="save" style="margin-top:12px">شارك تسجيل هذه المحاولة</button><p class="note">اختياري: صوتك لا يخرج من جهازك إلا إذا ضغطت هذا الزر.</p></div>
   <dialog id="dlg"><div class="row" style="justify-content:space-between;margin-bottom:8px"><b>اختر السورة</b><button class="btn sec" id="dx">إغلاق</button></div><input id="q" type="search" placeholder="ابحث باسم السورة أو رقمها" aria-label="ابحث عن سورة"><div id="list"></div></dialog>
-  <p class="note">هذه أداة تساعدك على المراجعة وقد تخطئ، ولا تغني عن القراءة على شيخ متقن.</p>
+  <p class="note">هذه أداة تساعدك على المراجعة وقد تخطئ، وقد لا تنتبه لبعض أخطاء الحركات، ولا تغني عن القراءة على شيخ متقن.</p>
   <p class="note" dir="ltr" style="text-align:left">Tasmee model by Golden Quran (<a href="https://github.com/Golden-Quran/tasmee-engine">github.com/Golden-Quran/tasmee-engine</a>), <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. <a href="tasmee/dist/NOTICE">Training data credits</a>. Quran text: Tanzil Project (CC BY 3.0).</p>
 </div>
 <script type="module">
-import { LiveChecker } from "./tasmee/src/live.js?v=2";
+import { LiveChecker } from "./tasmee/src/live.js?v=3";
 const $=id=>document.getElementById(id);
 const AR=n=>String(n).replace(/\d/g,d=>"٠١٢٣٤٥٦٧٨٩"[d]);
 let D=null,ck=null,busy=0,run=0,gen=0;
@@ -103,7 +103,7 @@ function paint(ayahs){
     for(const i in st){const e=$("w"+y.number+"_"+i);if(e)e.className="w "+(CL[st[i]]||"")}}
   const c=document.querySelector(".w.cur");if(c){const r=c.getBoundingClientRect();if(r.top<80||r.bottom>innerHeight-80)c.scrollIntoView({block:"center",behavior:"smooth"})}
 }
-const WHY={vowel:"انتبه للحركة",madd:"انتبه للمد",ghunnah:"انتبه للغنّة",qalqalah:"انتبه للقلقلة"};
+const WHY={vowel:"انتبه للحركة",madd:"انتبه للحركة أو المد",ghunnah:"انتبه للغنّة",qalqalah:"انتبه للقلقلة"};
 function result(ayahs){
   let ok=0,n=0;const er=[];
   for(const y of ayahs)for(const w of y.words){if(w.status==="pending"||w.status==="current")continue;n++;if(w.status==="correct"){ok++;continue}
@@ -154,7 +154,7 @@ async function begin(){
   run=1;ui();await ck.start();if(!ck?.isRunning&&run){run=0;ui()}
 }
 $("go").onclick=async()=>{
-  if(run){run=0;hideWhere();ck.stop();say("توقّفت. يمكنك أن تكمل من حيث وصلت.");ui();const g=gen;setTimeout(()=>{if(g===gen&&!run&&ck)result(ck.ayahs)},1500);return}
+  if(run){run=0;hideWhere();const g=gen,k=ck,end=k._reply("ended").catch(()=>{});k.stop();say("أراجع ما سمعته…");ui();await Promise.race([end,new Promise(r=>setTimeout(r,12000))]);if(g===gen&&!run&&ck===k){paint(k.ayahs);result(k.ayahs);say("توقّفت. يمكنك أن تكمل من حيث وصلت.")}return}
   await begin();
 };
 $("again").onclick=()=>{reset();say("جاهز.")};
