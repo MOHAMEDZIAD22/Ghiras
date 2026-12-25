@@ -3,12 +3,11 @@
 // its own stretch of audio, and is marked only if that hearing agrees; (2) it notices when the reciter is no
 // longer at the expected place; (3) it can move to another ayah or passage.
 const RATE = 16000, KEEP = 40 * RATE, FIRST = 2 * RATE, AGAIN = 1.6 * RATE, LETTERS = 9;
-const WAIT = 1.6 * RATE, LONGEST = 16 * RATE;
+const WAIT = [1.6 * RATE, 4 * RATE], LONGEST = 11 * RATE;
 const judged = (w) => w.status !== "pending" && w.status !== "current";
 const bad = (w) => w.status === "wrong" || w.status === "harakat";
-// A fresh hearing of a short clip leans to the mushaf's own vowels, so it may not clear a vowel or madd the
-// engine heard inside a word; only a word whose end was cut off (a pause, the edge of a take).
-const doubtful = (w) => w.status === "wrong" || (w.heard && w.expected.startsWith(w.heard));
+// A pause cuts the end of a word off for the model (مسجد for مسجدًا): stopping is not a mistake.
+const cutShort = (w) => w.status === "harakat" && w.heard && w.expected !== w.heard && w.expected.startsWith(w.heard);
 const letters = (t) => t.replace(/[\u064B-\u065F\u0670]/g, "").length;
 const key = (a, w) => a.number + ":" + w.index;
 
@@ -19,7 +18,7 @@ export class Session {
     this.buf = []; this.size = 0; this.now = 0;      // audio kept, and samples heard in all
     this.best = 0; this.stuck = 0; this.next = FIRST; this.off = false; this.mark = 0; this.miss = 0;
     this.seen = new Map();                           // word -> { status, at }: when it got the status it has
-    this.held = new Map();                           // word -> when it was first about to be marked
+    this.held = new Map(); this.tries = new Map(); this.job = null;                           // word -> when it was first about to be marked
     this.fine = new Set(); this.sure = new Map();    // the second hearing: said well / marked, by status
     this.dirty = false;
   }
@@ -63,41 +62,68 @@ export class Session {
       const k = key(a, w), was = this.seen.get(k);
       if (was?.status === w.status) continue;
       this.seen.set(k, { status: w.status, at: this.now });
-      if (!bad(w) || !doubtful(w)) { this.held.delete(k); continue; }
+      if (cutShort(w)) this.fine.add(k); else if (w.status === "harakat") this.fine.delete(k);
+      // A fresh hearing of a clip leans to the mushaf's own vowels, so it may not clear one heard inside a word.
+      if (w.status !== "wrong") { this.held.delete(k); this.tries.delete(k); continue; }
       if (!this.fine.has(k) && this.sure.get(k) !== w.status && !this.held.has(k)) this.held.set(k, this.now);
     }
   }
 
+  /** Where the voice was quiet for a moment, between two points: the best places to start listening from. */
+  quiets(from, to) {
+    const x = this.audio(from, to), n = 800, e = []; from = to - x.length;
+    for (let i = 0; i + n <= x.length; i += n) { let s = 0; for (let k = i; k < i + n; k++) s += x[k] * x[k]; e.push(s / n); }
+    const loud = [...e].sort((a, b) => a - b)[Math.floor(e.length * 0.8)] || 0, out = [];
+    for (let i = 0, run = 0; i <= e.length; i++) { if (i < e.length && e[i] < loud / 60) run++; else { if (run >= 3) out.push(from + (i - 1) * n); run = 0; } }
+    return out;
+  }
+
+  /** One short step at a time, so that the page keeps up with the voice; all of them when the audio is over. */
   hearAgain(all) {
-    if (!this.held.size) return false;
-    const ready = [...this.held].filter(([, at]) => all || this.now - at >= WAIT);
-    if (!ready.length) return false;
+    let settled = false;
+    do {
+      if (!this.job) this.job = this.plan(all);
+      if (!this.job) return settled;
+      const j = this.job, c = j.clips.shift(), left = j.keys.filter((k) => this.held.has(k) && !j.ok.has(k));
+      if (c && left.length) {
+        const clip = this.audio(Math.max(c.from, j.to - LONGEST), j.to);
+        if (clip.length >= RATE / 2) {
+          const again = new Map(this.t.check(clip, this.sura, c.a, j.lastA).flatMap((a) => a.words.map((w) => [key(a, w), w])));
+          for (const k of left) { const w = again.get(k); if (w && !w.excluded && (w.status === "correct" || cutShort(w))) j.ok.add(k); }
+        }
+      }
+      if (j.clips.length && j.keys.some((k) => this.held.has(k) && !j.ok.has(k))) continue;
+      this.job = null; settled = true;
+      for (const k of j.keys) {
+        if (!this.held.has(k)) continue;
+        const n = (this.tries.get(k) || 0) + 1;
+        if (j.ok.has(k)) { this.held.delete(k); this.fine.add(k); }
+        else if (!all && n < WAIT.length) this.tries.set(k, n);          // once more, with what comes after it
+        else { this.held.delete(k); this.sure.set(k, "wrong"); }
+      }
+    } while (all);
+    return settled;
+  }
+
+  plan(all) {
+    const due = (k) => all || this.now - this.held.get(k) >= WAIT[this.tries.get(k) || 0];
+    if (![...this.held.keys()].some(due)) return null;
     const flat = this.c.ayahs.flatMap((a) => a.words.map((w) => ({ a: a.number, w, k: key(a, w) })));
     const at = new Map(flat.map((x, i) => [x.k, i]));
     const idx = [...this.held.keys()].map((k) => at.get(k)).sort((x, y) => x - y);
-    // neighbours are heard together
     const groups = []; for (const i of idx) { const g = groups.at(-1); if (g && i - g.at(-1) <= 4) g.push(i); else groups.push([i]); }
-    for (const g of groups) {
-      if (!all && !g.some((i) => this.now - this.held.get(flat[i].k) >= WAIT)) continue;
-      const good = (i) => i >= 0 && flat[i].w.status === "correct" && this.seen.get(flat[i].k);
-      let p = g[0] - 1, n = 0; while (p > 0 && n < 2) { if (good(p)) n++; if (n < 2) p--; }
-      const back = good(p) ? this.seen.get(flat[p].k).at : 0;
-      let q = g[0] - 1; while (q >= 0 && !good(q)) q--;
-      const near = q >= 0 ? this.seen.get(flat[q].k).at : 0;
-      const from = [back - RATE, near - 0.6 * RATE, near - 3 * RATE], first = flat[Math.max(0, p)].a, to = Math.min(this.now, this.held.get(flat[g.at(-1)].k) + 2.5 * RATE);
-      const lastA = Math.max(flat[g.at(-1)].a, this.c.ayahs[this.c.currentAyah]?.number ?? 0);
-      const ok = new Set();
-      from.forEach((f, turn) => {
-        const left = g.filter((i) => !ok.has(i));
-        if (!left.length) return;
-        const clip = this.audio(Math.max(f, to - LONGEST), to);
-        if (clip.length < RATE / 2) return;
-        const again = new Map(this.t.check(clip, this.sura, turn === 1 ? flat[g[0]].a : first, lastA).flatMap((a) => a.words.map((w) => [key(a, w), w])));
-        for (const i of left) { const w = again.get(flat[i].k); if (w && w.status === "correct" && !w.excluded) ok.add(i); }
-      });
-      for (const i of g) { const k = flat[i].k; this.held.delete(k); if (ok.has(i)) this.fine.add(k); else this.sure.set(k, flat[i].w.status); }
-    }
-    return true;
+    const g = groups.find((g) => g.some((i) => due(flat[i].k)));
+    const good = (i) => flat[i].w.status === "correct" && this.seen.get(flat[i].k);
+    const when = (n) => { let p = g[0]; while (n > 0 && p > 0) { p--; if (good(p)) n--; } return [good(p) ? this.seen.get(flat[p].k).at : 0, p]; };
+    const [near] = when(1), [back, p] = when(3);
+    const to = Math.min(this.now, this.held.get(flat[g.at(-1)].k) + 4.5 * RATE);
+    const first = flat[Math.max(0, p)].a, own = flat[g[0]].a;
+    const quiet = this.quiets(Math.max(0, near - 9 * RATE), near + RATE).slice(-2).reverse().map((q) => q - 1600);
+    // first the likeliest places to start from, then (the second time) the rest
+    const second = all || (this.tries.get(flat[g[0]].k) || 0) > 0;
+    const starts = second ? [...quiet, back - RATE, near - 0.6 * RATE, near - 3 * RATE] : [quiet[0] ?? near - 3 * RATE, back - RATE];
+    const clips = starts.flatMap((from) => (first === own || !second ? [{ from, a: own }] : [{ from, a: first }, { from, a: own }]));
+    return { keys: g.map((i) => flat[i].k), clips, ok: new Set(), to, lastA: Math.max(flat[g.at(-1)].a, this.c.ayahs[this.c.currentAyah]?.number ?? 0) };
   }
 
   /** After each feed: null, or what to tell the reciter about their place. */

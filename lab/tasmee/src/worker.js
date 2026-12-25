@@ -1,7 +1,7 @@
 // The engine in a worker: a page's main thread never waits for the model. live.js is the other end.
 // Based on worker.js of Golden Quran's tasmee-engine (Unlicense); the session is Ghiras's (session.js).
 import { Tasmee } from "./tasmee.js";
-import { Session } from "./session.js?v=3";
+import { Session } from "./session.js?v=4";
 
 let tasmee = null;
 const sessions = new Map();

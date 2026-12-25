@@ -79,7 +79,7 @@ select,.btn{min-height:44px}
   <p class="note" dir="ltr" style="text-align:left">Tasmee model by Golden Quran (<a href="https://github.com/Golden-Quran/tasmee-engine">github.com/Golden-Quran/tasmee-engine</a>), <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. <a href="tasmee/dist/NOTICE">Training data credits</a>. Quran text: Tanzil Project (CC BY 3.0).</p>
 </div>
 <script type="module">
-import { LiveChecker } from "./tasmee/src/live.js?v=3";
+import { LiveChecker } from "./tasmee/src/live.js?v=4";
 const $=id=>document.getElementById(id);
 const AR=n=>String(n).replace(/\d/g,d=>"٠١٢٣٤٥٦٧٨٩"[d]);
 let D=null,ck=null,busy=0,run=0,gen=0;
@@ -146,7 +146,7 @@ async function begin(){
   $("res").hidden=true;
   if(!ck||ck.done){reset();rec=[];busy=1;ui();say("يجهّز المحرّك… أول مرة قد تأخذ دقيقة حسب سرعة الإنترنت.");
     try{ck=await LiveChecker.create({sura:sura(),first:from(),last:to(),
-      onListening(){say("أستمع… ابدأ القراءة")},onAudio(x){if(rec.length<3000)rec.push(x)},onWhere:where,onLevel(l){$("lvl").firstElementChild.style.width=Math.min(100,l*100)+"%"},
+      onListening(){say("أستمع… ابدأ القراءة")},onAudio(x){if(rec.length<25000)rec.push(x)},onWhere:where,onLevel(l){$("lvl").firstElementChild.style.width=Math.min(100,l*100)+"%"},
       onProgress:paint,onComplete(a){run=0;hideWhere();ck.stop();paint(a);result(a);say("انتهى التسميع.");ui()},
       onError(r){run=0;say(ERR[r]||"حدث خطأ. أعد المحاولة.");ui()}})}
     catch(e){console.error(e);ck=null;busy=0;ui();return say("تعذّر تجهيز المحرّك. تأكد من الإنترنت وأعد المحاولة.")}
