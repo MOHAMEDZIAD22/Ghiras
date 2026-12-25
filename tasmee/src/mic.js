@@ -9,7 +9,7 @@
  *
  * Call it from a click or a key press: a browser lets a page start audio only then.
  */
-import { Resampler } from "./resample.js";
+import { Resampler } from "./resample.js?v=1";
 
 export const RATE = 16000;
 
@@ -27,6 +27,7 @@ export async function openMicrophone(onSamples, options = {}) {
       ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : {}),
     },
   });
+  for (const track of stream.getTracks()) track.addEventListener("ended", () => options.onEnded?.());     // Ghiras: a call took it
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   let context = null, source = null;
   try {
@@ -40,7 +41,7 @@ export async function openMicrophone(onSamples, options = {}) {
       context = new Context({ latencyHint: "interactive" });
       source = context.createMediaStreamSource(stream);
     }
-    await context.audioWorklet.addModule(options.worklet ?? new URL("./mic-worklet.js", import.meta.url));
+    await context.audioWorklet.addModule(options.worklet ?? new URL("./mic-worklet.js?v=1", import.meta.url));
     const node = new AudioWorkletNode(context, "tasmee-mic", {
       numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers",
     });

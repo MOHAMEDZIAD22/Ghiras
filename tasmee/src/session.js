@@ -1,7 +1,7 @@
 // Ghiras: a recitation session on top of Golden Quran's tasmee-engine (Unlicense).
 // Added to the engine's checker: (1) a second hearing: a word it is about to mark is first heard again on
 // its own stretch of audio, and is marked only if that hearing agrees; (2) it notices when the reciter is no
-// longer at the expected place; (3) it can move to another ayah or passage.
+// longer at the expected place; (3) it can move to another place; (4) one passage runs on over suras.
 const RATE = 16000, KEEP = 40 * RATE, FIRST = 2 * RATE, AGAIN = 1.6 * RATE, LETTERS = 9;
 const WAIT = [1.6 * RATE, 4 * RATE], LONGEST = 11 * RATE;
 const judged = (w) => w.status !== "pending" && w.status !== "current";
@@ -11,20 +11,49 @@ const cutShort = (w) => w.status === "harakat" && w.heard && w.expected !== w.he
 const letters = (t) => t.replace(/[\u064B-\u065F\u0670]/g, "").length;
 const key = (a, w) => a.number + ":" + w.index;
 
+/** Ayat from s:a on, over the ends of suras, up to about `words` words. A sura's basmala is a row of its own (a: 0). */
+export function rowsFrom(spans, s, a, words) {
+  const rows = []; let n = 0;
+  while (n < words && s <= 114) {
+    const x = spans[s + ":" + a];
+    if (!x) { s++; a = 1; if (s <= 114 && s !== 9) rows.push({ s, a: 0 }); continue; }
+    rows.push({ s, a }); n += x.cuts.length; a++;
+  }
+  while (rows.length && !rows.at(-1).a) rows.pop();
+  return rows;
+}
+
+/** The engine over a passage of any ayat: its own span table, where the passage is one sura of rows 1, 2, 3... */
+export function passage(tasmee, spans, rows) {
+  const fatiha = rows[0].s === 1 && rows[0].a === 1, sura = fatiha ? 1 : 200, o = {};
+  if (!fatiha) o["1:1"] = spans["1:1"];
+  rows.forEach((r, i) => { o[sura + ":" + (i + 1)] = spans[r.a ? r.s + ":" + r.a : "1:1"]; });
+  const n = tasmee._native, json = new TextEncoder().encode(JSON.stringify(o)), p = n.alloc(json.length);
+  n.u8.set(json, p);
+  const table = n.x.tsm_table_parse(p, json.length);
+  n.x.free(p);
+  if (!table) throw new Error("tasmee: the passage's table is damaged");
+  const t = Object.create(tasmee);
+  t._table = table; t.rows = rows; t.sura = sura;
+  t.drop = () => n.x.tsm_table_free(table);
+  return t;
+}
+
 export class Session {
-  constructor(tasmee, sura, first, last, before = []) {
-    this.t = tasmee; this.sura = sura; this.last = last; this.before = before;
-    this.c = tasmee.checker(sura, first, last);
+  /** t: a passage. finder: the engine itself, which knows the whole mushaf. */
+  constructor(t, finder) {
+    this.t = t; this.finder = finder; this.sura = t.sura; this.last = t.rows.length;
+    this.c = t.checker(t.sura, 1, this.last);
     this.buf = []; this.size = 0; this.now = 0;      // audio kept, and samples heard in all
     this.best = 0; this.stuck = 0; this.next = FIRST; this.off = false; this.mark = 0; this.miss = 0;
     this.seen = new Map();                           // word -> { status, at }: when it got the status it has
     this.held = new Map(); this.tries = new Map(); this.job = null;                           // word -> when it was first about to be marked
     this.fine = new Set(); this.sure = new Map();    // the second hearing: said well / marked, by status
-    this.dirty = false;
   }
-  free() { this.c.free(); }
+  free() { this.c.free(); this.t.drop(); }
   get done() { return this.c.done && this.held.size === 0; }
-  get currentAyah() { return this.before.length + this.c.currentAyah; }
+  /** The row the reciter is on. */
+  get row() { return this.t.rows[Math.min(this.c.currentAyah, this.last - 1)]; }
 
   audio(from, to = this.now) {
     const start = this.now - this.size;
@@ -33,14 +62,14 @@ export class Session {
     return all.subarray(Math.max(0, from - start), Math.max(0, to - start));
   }
 
-  /** What to show: a word waiting for its second hearing is shown as not judged yet. */
+  /** What to show: a word waiting for its second hearing is shown as not judged yet. A basmala is not graded. */
   view() {
-    return this.before.concat(this.c.ayahs.map((a) => ({ ...a, words: a.words.map((w) => {
-      if (!bad(w)) return w;
-      const k = key(a, w);
-      if (this.fine.has(k)) return { ...w, status: "correct", reason: null, heard: "" };
-      return this.held.has(k) ? { ...w, status: "pending", reason: null, heard: "" } : w;
-    }) })));
+    return this.c.ayahs.flatMap((a, i) => (!this.t.rows[i].a ? [] : [{ ...this.t.rows[i], words: a.words.map((w) => {
+      const k = key(a, w), at = this.seen.get(k)?.at ?? 0;
+      if (!bad(w)) return [w.status, null, "", at];
+      if (this.fine.has(k)) return ["correct", null, "", at];
+      return this.held.has(k) ? ["pending", null, "", at] : [w.status, w.reason, w.heard, at];
+    }) }]));
   }
 
   feed(samples) {
@@ -90,6 +119,8 @@ export class Session {
         if (clip.length >= RATE / 2) {
           const again = new Map(this.t.check(clip, this.sura, c.a, j.lastA).flatMap((a) => a.words.map((w) => [key(a, w), w])));
           for (const k of left) { const w = again.get(k); if (w && !w.excluded && (w.status === "correct" || cutShort(w))) j.ok.add(k); }
+          // a vowel marked right beside a word that was misheard came from the same bad hearing
+          for (const k of j.ok) for (const d of [-1, 1]) { const [y, i] = k.split(":"), n = y + ":" + (+i + d); if (this.seen.get(n)?.status === "harakat" && again.get(n)?.status === "correct") this.fine.add(n); }
         }
       }
       if (j.clips.length && j.keys.some((k) => this.held.has(k) && !j.ok.has(k))) continue;
@@ -118,7 +149,8 @@ export class Session {
     const [near] = when(1), [back, p] = when(3);
     const to = Math.min(this.now, this.held.get(flat[g.at(-1)].k) + 4.5 * RATE);
     const first = flat[Math.max(0, p)].a, own = flat[g[0]].a;
-    const quiet = this.quiets(Math.max(0, near - 9 * RATE), near + RATE).slice(-2).reverse().map((q) => q - 1600);
+    // nothing said well before it: it may be the very first word, so listen from where the voice began
+    const quiet = (near ? this.quiets(Math.max(0, near - 9 * RATE), near + RATE).slice(-2).reverse() : this.quiets(0, this.held.get(flat[g[0]].k)).slice(0, 3)).map((q) => q - 1600);
     // first the likeliest places to start from, then (the second time) the rest
     const second = all || (this.tries.get(flat[g[0]].k) || 0) > 0;
     const starts = second ? [...quiet, back - RATE, near - 0.6 * RATE, near - 3 * RATE] : [quiet[0] ?? near - 3 * RATE, back - RATE];
@@ -148,21 +180,19 @@ export class Session {
       const on = here.flatMap((a) => a.words.filter((w) => w.status === "correct" && !w.excluded && (a.number > cur || w.index >= first) && (a.number === cur ? w.index < first + 5 : w.index < 3)));
       if (on.length >= 2) { this.miss = 0; return null; }
     }
-    const r = (this.t.finder ??= this.t.locator()).locate(heard), found = r.kind === "found";
+    const r = (this.finder.finder ??= this.finder.locator()).locate(heard), found = r.kind === "found";
     if (!found && ++this.miss < 2) return null;      // one hearing that fits nowhere may be the engine's own slip
     this.off = true;
-    return { ok: false, none: n === 0 && !this.before.length, heard: text, sura: found ? r.sura : 0, ayah: found ? r.ayah : 0 };
+    return { ok: false, none: n === 0, s: found ? r.sura : 0, a: found ? r.ayah : 0 };
   }
 
-  /** The same audio, from another place. */
-  moved(sura, first, last, keep) {
-    const audio = this.audio(Math.max(this.mark, this.now - 12 * RATE)).slice();
-    const before = !keep ? [] : this.view().filter((a) => a.number < first)
-      .map((a) => ({ ...a, complete: true, words: a.words.map((w) => (judged(w) ? w : { ...w, status: "wrong", reason: null, heard: "" })) }));
-    this.free();
-    const s = new Session(this.t, sura, first, last, before);
-    for (let i = 0; i < audio.length; i += 1600) s.feed(audio.slice(i, i + 1600));
-    s.best = s.c.ayahs.reduce((n, a) => n + a.words.filter(judged).length, 0);
-    return s;
+  /** The last seconds, for a session that starts from another place: what was heard since the last word judged. */
+  carried() { return this.audio(Math.max(this.mark, this.now - 12 * RATE)).slice(); }
+
+  /** Another session takes over from this one's audio. */
+  take(audio) {
+    for (let i = 0; i < audio.length; i += 1600) this.feed(audio.slice(i, i + 1600));
+    this.best = this.c.ayahs.reduce((n, a) => n + a.words.filter(judged).length, 0);
+    return this;
   }
 }
