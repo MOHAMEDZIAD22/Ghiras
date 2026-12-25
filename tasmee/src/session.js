@@ -8,6 +8,8 @@ const judged = (w) => w.status !== "pending" && w.status !== "current";
 const bad = (w) => w.status === "wrong" || w.status === "harakat";
 // A pause cuts the end of a word off for the model (مسجد for مسجدًا): stopping is not a mistake.
 const cutShort = (w) => w.status === "harakat" && w.heard && w.expected !== w.heard && w.expected.startsWith(w.heard);
+// The same word, with a madd or a ghunnah held for less time: that is tajweed or a fast pace, not memorizing.
+const onlyLength = (w) => w.status === "harakat" && w.heard === w.expected;
 const letters = (t) => t.replace(/[\u064B-\u065F\u0670]/g, "").length;
 const key = (a, w) => a.number + ":" + w.index;
 
@@ -72,12 +74,13 @@ export class Session {
     }) }]));
   }
 
-  feed(samples) {
+  /** hurry: the engine is behind the voice, so the second hearings wait. */
+  feed(samples, hurry) {
     this.buf.push(samples); this.size += samples.length; this.now += samples.length;
     while (this.size > KEEP && this.buf.length > 1) this.size -= this.buf.shift().length;
     let changed = this.c.feed(samples);
     if (changed) this.track();
-    if (this.hearAgain(false)) changed = true;
+    if (!hurry && this.hearAgain(false)) changed = true;
     return changed;
   }
   end() {
@@ -91,9 +94,10 @@ export class Session {
       const k = key(a, w), was = this.seen.get(k);
       if (was?.status === w.status) continue;
       this.seen.set(k, { status: w.status, at: this.now });
-      if (cutShort(w)) this.fine.add(k); else if (w.status === "harakat") this.fine.delete(k);
-      // A fresh hearing of a clip leans to the mushaf's own vowels, so it may not clear one heard inside a word.
-      if (w.status !== "wrong") { this.held.delete(k); this.tries.delete(k); continue; }
+      if (cutShort(w) || onlyLength(w)) this.fine.add(k);
+      // a long vowel left out (ملك for مالك) is heard well the first time; a fresh hearing leans to the mushaf and would hide it
+      else if (w.status === "harakat" && w.reason === "madd") { this.fine.delete(k); this.held.delete(k); this.sure.set(k, "harakat"); continue; }
+      if (!bad(w)) { this.held.delete(k); this.tries.delete(k); continue; }
       if (!this.fine.has(k) && this.sure.get(k) !== w.status && !this.held.has(k)) this.held.set(k, this.now);
     }
   }
@@ -130,7 +134,7 @@ export class Session {
         const n = (this.tries.get(k) || 0) + 1;
         if (j.ok.has(k)) { this.held.delete(k); this.fine.add(k); }
         else if (!all && n < WAIT.length) this.tries.set(k, n);          // once more, with what comes after it
-        else { this.held.delete(k); this.sure.set(k, "wrong"); }
+        else { this.held.delete(k); this.sure.set(k, this.seen.get(k).status); }
       }
     } while (all);
     return settled;
@@ -170,6 +174,14 @@ export class Session {
     if (speech || level > 0.05) this.stuck += this.buf.at(-1).length;
     if (this.stuck < this.next || this.c.done) return null;
     this.next = this.stuck + AGAIN;
+    // waiting for a basmala that was not said (or came after an "amin"): the sura itself has begun
+    const at = this.c.currentAyah;
+    if (this.t.rows[at] && !this.t.rows[at].a) {
+      const from = at + 2, r = this.t.check(this.audio(Math.max(this.mark, this.now - 12 * RATE)), this.sura, from, Math.min(from + 1, this.last));
+      const good = r.map((a) => a.words.filter((w) => w.status === "correct" && !w.excluded).length);
+      if (good.some((n, i) => n >= Math.min(3, r[i].words.length))) return { begun: true, s: this.t.rows[at].s, a: 1 };
+      return null;
+    }
     const heard = this.t.transcribe(this.audio(Math.max(this.mark, this.now - 12 * RATE))).join(""), text = this.t.readable(heard);
     if (letters(text) < LETTERS) return null;
     // the engine can be slow to move on: if a fresh hearing follows the text from here, nobody is lost

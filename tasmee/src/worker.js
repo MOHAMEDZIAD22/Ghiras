@@ -1,7 +1,7 @@
 // The engine in a worker, so that the page never waits for the model. page.js is the other end.
 // Based on worker.js of Golden Quran's tasmee-engine (Unlicense); the session is Ghiras's (session.js).
-import { Tasmee } from "./tasmee.js?v=1";
-import { Session, passage, rowsFrom } from "./session.js?v=1";
+import { Tasmee } from "./tasmee.js?v=2";
+import { Session, passage, rowsFrom } from "./session.js?v=2";
 
 const WORDS = 4000;                     // about a juz at a time
 let tasmee = null, spans = null, s = null, sent = new Map(), turn = 0;
@@ -61,10 +61,10 @@ async function handle(m) {
     case "feed": {
       heard += m.samples.length;
       if (!s || m.turn !== turn) break;
-      const changed = s.feed(m.samples);
+      const hurry = m.t && Date.now() - m.t > 1200, changed = s.feed(m.samples, hurry);
       state(changed);
-      const w = s.where();
-      if (w && !s.row.a && w.s === s.row.s && w.a === 1) open({ s: w.s, a: 1 }, s.carried());       // no basmala was said
+      const w = hurry ? null : s.where();
+      if (w?.begun) open({ s: w.s, a: 1 }, s.carried());       // no basmala was said
       else if (w) postMessage({ type: "where", turn, ...w });
       if (s.done) onward();
       break;

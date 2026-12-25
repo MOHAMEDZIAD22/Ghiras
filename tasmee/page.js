@@ -1,6 +1,6 @@
 // Ghiras: recitation check on the mushaf page itself. The engine runs in a worker on the device
 // (src/worker.js); this file is the microphone, the words on the page, the bar and the result.
-import { openMicrophone } from "./src/mic.js?v=1";
+import { openMicrophone } from "./src/mic.js?v=2";
 
 const RATE = 16000, KEPT = 12 * 60 * RATE;               // twelve minutes of the reciter's own voice, for "hear yourself"
 const $ = (id) => document.getElementById(id);
@@ -125,7 +125,7 @@ export function setup(env) {
     clearTimeout(idle);
     if (worker) return;
     ready = false;
-    worker = new Worker(new URL("./src/worker.js?v=1", import.meta.url), { type: "module" });
+    worker = new Worker(new URL("./src/worker.js?v=2", import.meta.url), { type: "module" });
     worker.onmessage = ({ data }) => message(data);
     worker.onerror = (e) => { e.preventDefault?.(); broken(e.message); };
     worker.postMessage({ type: "load" });
@@ -222,7 +222,7 @@ export function setup(env) {
     const mine = ++shut;
     if (!ready && !window.Capacitor?.isNativePlatform?.()) setTimeout(() => { if (on && !ready && mine === shut) toast(L("أول مرة فقط: يُنزَّل المصحّح (٢٥ ميغابايت)", "First time only: downloading the checker (25 MB)")); }, 1800);
     // the microphone first: a browser opens it only from a tap. What it hears waits for the engine.
-    const micro = openMicrophone((x) => { if (!on || ending) return; keep(x); early ? early.push(x) : worker?.postMessage({ type: "feed", turn, samples: x }); }, { onEnded: () => on && !ending && stop() });
+    const micro = openMicrophone((x) => { if (!on || ending) return; keep(x); early ? early.push(x) : worker?.postMessage({ type: "feed", turn, samples: x, t: Date.now() }); }, { onEnded: () => on && !ending && stop() });
     micro.catch(() => {});
     try { await mushaf(); } catch { stop(true); return toast(L("تعذّر تحميل نص المصحف", "Could not load the mushaf text")); }
     if (!on || mine !== shut) return micro.then((m) => m.close(), () => {});
@@ -292,7 +292,7 @@ export function setup(env) {
           `<div class="rcbtn"><button data-tp="${i}">${icon('<path d="M8 5v14l11-7z" fill="currentColor"/>')}${L("اسمعها من الشيخ", "Hear the reciter")}</button>` + (mineOf(y) ? `<button data-tv="${i}">${icon('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>')}${L("اسمع نفسك", "Hear yourself")}</button>` : "") +
           `<button data-tr="${i}">${icon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>')}${L("سمّعها مرة ثانية", "Recite it again")}</button><button data-tx="${i}" class="rcx2">${icon('<path d="M5 12l5 5 9-10"/>')}${L("ليس خطأ", "Not a mistake")}</button></div></div>`;
       }).join("") +
-      `<div class="rcact"><button data-rcpast class="pri">${L("أخطائي السابقة", "My past mistakes")}</button><button data-ta>${L("أعد التسميع", "Recite again")}</button><button data-close>${L("إغلاق", "Close")}</button></div><p class="note" style="margin:10px 2px 0;font-size:12.5px;line-height:1.8">${L("المصحّح يساعدك على المراجعة وقد يخطئ، وقد لا ينتبه لبعض أخطاء الحركات، ولا يغني عن القراءة على شيخ متقن. صوتك لا يخرج من جهازك.", "The checker helps you revise. It can be wrong and may miss some vowel mistakes, and it does not replace reading to a qualified teacher. Your voice never leaves your device.")}</p>`;
+      `<div class="rcact"><button data-rcpast class="pri">${L("أخطائي السابقة", "My past mistakes")}</button><button data-ts>${L("أرسل التسجيل", "Send the recording")}</button><button data-ta>${L("أعد التسميع", "Recite again")}</button><button data-close>${L("إغلاق", "Close")}</button></div><p class="note" style="margin:10px 2px 0;font-size:12.5px;line-height:1.8">${L("المصحّح يساعدك على المراجعة وقد يخطئ، وقد لا ينتبه لبعض أخطاء الحركات، ولا يغني عن القراءة على شيخ متقن. صوتك لا يخرج من جهازك إلا إذا ضغطت «أرسل التسجيل».", "The checker helps you revise. It can be wrong and may miss some vowel mistakes, and it does not replace reading to a qualified teacher. Your voice leaves your device only if you tap “Send the recording”.")}</p>`;
     sheet.scrollTop = 0; sheet.hidden = false; $("gDim").hidden = false;
     try { window.__mk.paint(); } catch {}
     if (!sheet._ts) { sheet._ts = 1; sheet.addEventListener("click", act); }
@@ -305,18 +305,35 @@ export function setup(env) {
     a = Math.max(voiceAt, a - 3 * RATE); z = Math.min(voiceNow, z + 0.4 * RATE);
     return z - a > RATE / 2 ? [a, z] : null;
   }
+  /** The kept voice between two points, as a WAV file. */
+  function wav(from0, to0) {
+    const all = new Int16Array(to0 - from0); let p = voiceAt;
+    for (const x of voice) { const from = Math.max(from0, p), to = Math.min(to0, p + x.length); if (to > from) all.set(x.subarray(from - p, to - p), from - from0); p += x.length; }
+    const h = new DataView(new ArrayBuffer(44)), t = (o, s) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); }, b = all.length * 2;
+    t(0, "RIFF"); h.setUint32(4, 36 + b, true); t(8, "WAVE"); t(12, "fmt "); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, RATE, true); h.setUint32(28, RATE * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); t(36, "data"); h.setUint32(40, b, true);
+    return new Blob([h, all], { type: "audio/wav" });
+  }
+  /** Only when the reciter asks: the system's own share sheet. */
+  async function send() {
+    const f = ayahOf(first), z = ayahOf(Math.max(...W.keys())), name = `ghiras-tasmee-${f.s}-${f.a}-to-${z.s}-${z.a}.wav`, file = new File([wav(voiceAt, voiceNow)], name, { type: "audio/wav" });
+    const fs = window.capacitorFilesystemPluginCapacitor?.Filesystem, sh = window.capacitorShare?.Share;
+    if (window.Capacitor?.isNativePlatform?.() && fs && sh) try {
+      const data = await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(String(f.result).split(",")[1]); f.onerror = no; f.readAsDataURL(file); });
+      const w = await fs.writeFile({ path: name, data, directory: "CACHE" });
+      return void await sh.share({ title: name, files: [w.uri] }).catch(() => {});
+    } catch (e) { console.error(e); }
+    try { if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], title: name }); } catch (e) { if (e?.name === "AbortError") return; }
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
   let player = null;
   function playMine(y) {
     const r = mineOf(y); if (!r) return;
-    const all = new Int16Array(r[1] - r[0]); let p = voiceAt;
-    for (const x of voice) { const from = Math.max(r[0], p), to = Math.min(r[1], p + x.length); if (to > from) all.set(x.subarray(from - p, to - p), from - r[0]); p += x.length; }
-    const h = new DataView(new ArrayBuffer(44)), t = (o, s) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); }, b = all.length * 2;
-    t(0, "RIFF"); h.setUint32(4, 36 + b, true); t(8, "WAVE"); t(12, "fmt "); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, RATE, true); h.setUint32(28, RATE * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); t(36, "data"); h.setUint32(40, b, true);
     try { if (player) { player.pause(); URL.revokeObjectURL(player.src); } } catch {}
-    player = new Audio(URL.createObjectURL(new Blob([h, all], { type: "audio/wav" }))); player.play().catch(() => {});
+    player = new Audio(URL.createObjectURL(wav(r[0], r[1]))); player.play().catch(() => {});
   }
   function act(e) {
-    const b = e.target.closest("[data-tp],[data-tv],[data-tr],[data-tx],[data-ta]"); if (!b) return;
+    const b = e.target.closest("[data-tp],[data-tv],[data-tr],[data-tx],[data-ta],[data-ts]"); if (!b) return;
+    if ("ts" in b.dataset) return void send();
     const shutSheet = () => { $("gSheet").hidden = true; $("gDim").hidden = true; }, y = list[+(b.dataset.tp ?? b.dataset.tv ?? b.dataset.tr ?? b.dataset.tx)];
     if ("ta" in b.dataset) { shutSheet(); const g = first, f = ayahOf(g); if (pageOf(g) !== window.__cp) window.setPage(pageOf(g), "prev", true); return start(f); }
     if (!y) return;
